@@ -56,7 +56,7 @@ export function advancedCount(
     form.extraParams.length +
     flagOptions.filter(
       ({ key }) =>
-        flagApplies(key, form.format) &&
+        flagApplies(key, form.format, form.backend) &&
         form.flags[key] !== recommendedFlags(form.format, required)[key],
     ).length
   );

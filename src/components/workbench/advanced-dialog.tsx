@@ -34,7 +34,7 @@ const panes = [
     id: "connection",
     name: "连接设置",
     fields: [],
-    flags: ["udp", "tfo", "xudp", "tls13", "scv"],
+    flags: ["provider_proxy_direct", "udp", "tfo", "xudp", "tls13", "scv"],
   },
   {
     id: "output",
@@ -65,6 +65,11 @@ export function AdvancedDialog({
   const [draft, setDraft] = useState(() => advancedOptions(work.form));
   const [error, setError] = useState("");
   const required = work.compatibility.template?.requiredFlags || {};
+  const hasDirectDownload = flagApplies(
+    "provider_proxy_direct",
+    work.form.format,
+    work.form.backend,
+  );
   return (
     <Dialog
       open
@@ -75,7 +80,11 @@ export function AdvancedDialog({
       <DialogContent className="advanced-dialog">
         <DialogHeader>
           <DialogTitle>高级选项</DialogTitle>
-          <DialogDescription>“默认”继承订阅或后端设置。</DialogDescription>
+          <DialogDescription>
+            {hasDirectDownload
+              ? "默认直连下载节点列表，其他默认选项继承订阅或后端设置。"
+              : "“默认”继承订阅或后端设置。"}
+          </DialogDescription>
         </DialogHeader>
         <Tabs defaultValue="nodes" className="advanced-tabs">
           <TabsList variant="line">
@@ -104,7 +113,7 @@ export function AdvancedDialog({
               </div>
               <div className="tri-state-list">
                 {p.flags
-                  .filter((key) => flagApplies(key, work.form.format))
+                  .filter((key) => flagApplies(key, work.form.format, work.form.backend))
                   .map((key) => {
                     const option = flagOptions.find((f) => f.key === key)!;
                     const locked = required[key as keyof typeof required];
@@ -165,6 +174,11 @@ export function AdvancedDialog({
                     );
                   })}
               </div>
+              {p.id === "connection" && hasDirectDownload && (
+                <p className="advanced-constraint">
+                  若订阅源必须通过代理访问，请关闭「直连下载节点订阅」。
+                </p>
+              )}
               {p.id === "output" && Object.keys(required).length > 0 && (
                 <p className="advanced-constraint">
                   不可选项由当前模板的完整配置与规则集合要求决定。

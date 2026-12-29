@@ -1,7 +1,7 @@
 import { readTextLimited } from "./http-body.ts";
 import { parseDocument } from "yaml";
 import { normalizeBackend } from "./catalog.ts";
-import { defaultForm, httpUrl } from "./converter.ts";
+import { defaultForm, flagApplies, httpUrl } from "./converter.ts";
 import type { FormState } from "./converter.ts";
 import { bundledCatalog, findTemplate } from "./template-catalog.ts";
 import type { TemplateCatalog } from "./template-catalog.ts";
@@ -58,18 +58,31 @@ export function readBackendVersion(body: string) {
     return { version: body.trim().slice(0, 180), hint: false };
   return { version: "未识别版本", hint: false };
 }
+const fixtureProvider = "https://example.com/fixture.yaml";
+
 export function validateRuleOutput(
   body: string,
   profile: Pick<ProbeProfile, "target" | "capabilities"> = {
     target: "clash",
     capabilities: ["mrs", "geosite"],
   },
+  checkDirectProvider = false,
 ) {
   try {
     const doc = parseDocument(body, { uniqueKeys: true });
     if (doc.errors.length) return false;
     const config = doc.toJS({ maxAliasCount: 50 });
     if (!config || typeof config !== "object") return false;
+    if (checkDirectProvider) {
+      const remote = Object.values<Record<string, unknown>>(
+        config["proxy-providers"] || {},
+      );
+      if (
+        !remote.some(
+          (p) => p?.type === "http" && p.url === fixtureProvider && p.proxy === "DIRECT",
+        )
+      ) return false;
+    }
     const groups = config["proxy-groups"],
       rules = config.rules,
       providers = config["rule-providers"] || {},
@@ -165,6 +178,11 @@ export function backendProbeUrl(
   if (profile.config)
     params.set("config", httpUrl(profile.config, "模板地址").href);
   if (profile.target === "clash") params.set("new_name", "true");
+  if (flagApplies("provider_proxy_direct", profile.target, base)) {
+    // A single inline node cannot test how the client downloads a provider.
+    params.set("url", params.get("url") + "|" + fixtureProvider);
+    params.set("provider_proxy_direct", "true");
+  }
   return `${base}/sub?${params}`;
 }
 export async function inspectBackend(
@@ -182,7 +200,8 @@ export async function inspectBackend(
     status: "inconclusive",
     detail: "",
   };
-  // The request contains only a synthetic TEST-NET node, never user subscriptions or extra parameters.
+  // Probe only with synthetic sources, never user subscriptions or extra parameters.
+  const probe = new URL(backendProbeUrl(base, profile));
   const results = await Promise.allSettled([
     fetch(`${base}/version`, { signal: AbortSignal.timeout(10000) }).then(
       async (r) => {
@@ -190,12 +209,16 @@ export async function inspectBackend(
         return readBackendVersion(await readTextLimited(r, 100_000));
       },
     ),
-    fetch(backendProbeUrl(base, profile), {
+    fetch(probe, {
       signal: AbortSignal.timeout(20000),
     }).then(async (r) => {
       if (!r.ok) throw new Error(`转换 HTTP ${r.status}`);
       const body = await readTextLimited(r, 2_000_000);
-      return validateRuleOutput(body, profile);
+      return validateRuleOutput(
+        body,
+        profile,
+        probe.searchParams.has("provider_proxy_direct"),
+      );
     }),
   ]);
   if (results[0].status === "fulfilled") {

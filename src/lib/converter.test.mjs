@@ -216,6 +216,46 @@ test("Mihomo format selects a supported backend and keeps its required template 
   assert.match(surge.config, /ACL4SSR/);
   assert.equal(ruleCompatibility(surge).errors.length, 0);
 });
+test("only full Aethersailor Clash configurations bootstrap remote providers directly", () => {
+  const direct = (input) =>
+    new URL(buildSubscription(input)).searchParams.getAll("provider_proxy_direct");
+  for (const backend of ["https://api.asailor.org", "https://api.asailor.org/sub/"]) {
+    assert.deepEqual(direct(form({ backend })), ["true"]);
+  }
+  const mixed = form({ source: "ss://example@192.0.2.1:443\nhttps://example.org/sub" });
+  assert.deepEqual(direct(mixed), ["true"]);
+  for (const backend of [
+    "https://sub-server.v2rayssr.com",
+    "https://api.asailor.org/custom",
+    "https://api.asailor.org.example.com",
+    "http://localhost:25500",
+  ]) assert.deepEqual(direct(form({ backend })), []);
+  for (const { value } of outputFormats) {
+    if (value !== "clash")
+      assert.deepEqual(direct(applyFormatPreset(form(), value)), []);
+  }
+  assert.deepEqual(direct(form({ source: "ss://example@192.0.2.1:443" })), []);
+  const nodesOnly = form({ config: "" });
+  nodesOnly.flags.list = true;
+  assert.deepEqual(direct(nodesOnly), []);
+});
+test("older Aethersailor links gain direct downloads on regeneration and respect explicit opt-outs", () => {
+  const old = "https://api.asailor.org/sub?target=clash&url=https://example.org/sub&list=false";
+  const key = "provider_proxy_direct";
+  const restored = parseSubscription(old);
+  assert.equal(restored.flags[key], null);
+  assert.deepEqual(new URL(buildSubscription(restored)).searchParams.getAll(key), ["true"]);
+  for (const value of [true, false]) {
+    const imported = parseSubscription(`${old}&${key}=${value}`);
+    assert.equal(imported.flags[key], value);
+    assert.deepEqual(new URL(buildSubscription(imported)).searchParams.getAll(key), [String(value)]);
+    const stash = applyFormatPreset(imported, "stash");
+    assert.equal(new URL(buildSubscription(stash)).searchParams.has(key), false);
+    imported.backend = "https://sub-server.v2rayssr.com";
+    assert.equal(new URL(buildSubscription(imported)).searchParams.has(key), false);
+  }
+  assert.throws(() => parseSubscription(old + "&provider_proxy_direct=false&provider_proxy_direct=true"), /重复/);
+});
 test("all eight templates apply safe flags and preserve verified or custom backends", () => {
   for (const rule of aethersailorRules) {
     const original = form({
@@ -309,6 +349,11 @@ test("version is a hint only and recognizes Extended HTML version pages", () => 
   const probe = new URL(backendProbeUrl("https://api.asailor.org/sub"));
   assert.equal(probe.pathname, "/sub");
   assert.match(probe.searchParams.get("url"), /198\.51\.100\.1/);
+  assert.match(probe.searchParams.get("url"), /\|https:\/\/example\.com\/fixture\.yaml$/);
+  assert.equal(probe.searchParams.get("provider_proxy_direct"), "true");
+  const other = new URL(backendProbeUrl("https://sub-server.v2rayssr.com"));
+  assert.equal(other.searchParams.has("provider_proxy_direct"), false);
+  assert.doesNotMatch(other.searchParams.get("url"), /fixture\.yaml/);
   assert.equal(probe.searchParams.get("expand"), "false");
 });
 test("probe requires real structured nodes, GEOSITE, MRS, and matching strategy references", () => {
@@ -318,6 +363,10 @@ rule-providers:
   test: {format: mrs, behavior: domain, url: 'https://example.com/test.mrs'}
 rules: ['GEOSITE,cn,DIRECT', 'RULE-SET,test,Group']`;
   assert.equal(validateRuleOutput(output), true);
+  assert.equal(validateRuleOutput(output, undefined, true), false);
+  const remote = output + "\nproxy-providers: {test: {type: http, url: 'https://example.com/fixture.yaml', proxy: DIRECT}}";
+  assert.equal(validateRuleOutput(remote, undefined, true), true);
+  assert.equal(validateRuleOutput(remote.replace(", proxy: DIRECT", ""), undefined, true), false);
   assert.equal(
     validateRuleOutput(
       output.replace("RULE-SET,test,Group", "RULE-SET,test,Missing"),
@@ -493,6 +542,7 @@ rules: ['RULE-SET,test,Group', 'MATCH,Group']`;
   assert.equal(probe.searchParams.get("config"), stash.config);
   assert.equal(probe.searchParams.has("udp"), false);
   assert.equal(probe.searchParams.has("new_name"), false);
+  assert.equal(probe.searchParams.has("provider_proxy_direct"), false);
   assert.doesNotMatch(probe.href, /token=/);
   assert.notEqual(
     probeKey(stash.backend, profile),

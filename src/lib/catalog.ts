@@ -32,9 +32,10 @@ export type BackendPreset = {
     stash: boolean | null;
   };
 };
+export const aethersailorBackend = "https://api.asailor.org";
 export const backendOptions: BackendPreset[] = [
   {
-    value: "https://api.asailor.org",
+    value: aethersailorBackend,
     label: "Aethersailor",
     group: "增强后端",
     version: "2026-10-24 Clash / Stash 检查通过",

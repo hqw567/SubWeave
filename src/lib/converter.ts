@@ -1,8 +1,10 @@
 import {
+  aethersailorBackend,
   aethersailorResource,
   backendCompatibility,
   defaultCommunityTemplate,
   backendOptions,
+  getBackendPreset,
 } from "./catalog.ts";
 
 import {
@@ -21,6 +23,7 @@ export const flagOptions = [
   { key: "sort", label: "节点排序", hint: "按节点名称进行排序" },
   { key: "list", label: "仅输出节点", hint: "不包含规则与策略组" },
   { key: "insert", label: "插入默认节点", hint: "使用后端预设节点" },
+  { key: "provider_proxy_direct", label: "直连下载节点订阅", hint: "避免首次下载依赖尚未加载的节点" },
   { key: "xudp", label: "启用 XUDP", hint: "扩展 UDP 转发" },
   { key: "tfo", label: "TCP Fast Open", hint: "加速 TCP 连接建立" },
   { key: "append_type", label: "显示节点类型", hint: "在名称中插入协议类型" },
@@ -108,13 +111,18 @@ export function recommendedFlags(
   if (isMihomoFormat(format) || format === "stash") {
     flags.list = false;
     flags.expand = false;
-    if (isMihomoFormat(format)) flags.new_name = true;
+    if (isMihomoFormat(format)) {
+      flags.new_name = true;
+      flags.provider_proxy_direct = true;
+    }
   }
   // Explicit UDP/TFO/TLS/certificate/rename overrides change the converter's
   // native-provider routing. Inherit these unless the user requests otherwise.
   return { ...flags, ...required };
 }
-export function flagApplies(key: string, format: string) {
+export function flagApplies(key: string, format: string, backend: string) {
+  if (key === "provider_proxy_direct")
+    return isMihomoFormat(format) && getBackendPreset(backend)?.value === aethersailorBackend;
   const target = format;
   return (
     !((key.startsWith("clash.") || key === "new_name") && target !== "clash") &&
@@ -301,8 +309,15 @@ export function buildSubscription(
     params.set("interval", String(Math.round(days * 86400)));
   }
   for (const { key } of flagOptions) {
-    const value = form.flags[key];
-    if (value === null || !flagApplies(key, form.format)) continue;
+    if (!flagApplies(key, form.format, form.backend)) continue;
+    let value = form.flags[key];
+    if (key === "provider_proxy_direct") {
+      if (form.flags.list || !sources.some((s) => /^https?:\/\//i.test(s))) continue;
+      // A cold provider cannot download through its own empty (REJECT) group.
+      // Keep imported opt-outs, but repair older links when regenerated.
+      value ??= true;
+    }
+    if (value === null) continue;
     params.set(
       key,
       key === "singbox.ipv6" ? (value ? "1" : "0") : String(value),
@@ -315,7 +330,7 @@ export function buildSubscription(
     "interval",
     ...textKeys,
     ...flagOptions
-      .filter((f) => flagApplies(f.key, form.format))
+      .filter((f) => flagApplies(f.key, form.format, form.backend))
       .map((f) => f.key),
     ...(definition.version ? ["ver"] : []),
   ]);
@@ -361,7 +376,7 @@ export function parseSubscription(
     ...(definition.version ? ["ver"] : []),
   ]);
   for (const { key } of flagOptions) {
-    if (!flagApplies(key, format)) continue;
+    if (!flagApplies(key, format, form.backend)) continue;
     known.add(key);
     if (p.has(key)) {
       const raw = p.get(key)!.toLowerCase();
